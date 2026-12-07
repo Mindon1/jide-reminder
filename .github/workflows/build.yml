@@ -16,8 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify and unpack source
         run: |
-          echo 'a56510bfc333a921733cf71fd575cf31e11803877dd922ab45c6a58073738a36  jide-blue-20261207.zip' | shasum -a 256 -c -
-          unzip -oq jide-blue-20261207.zip
+          echo '488afafbe23a1a57122427fcc1a122a76390f816ab6944d08a78821d6eebaada  jide-003-v1.1-source.zip' | shasum -a 256 -c -
+          unzip -oq jide-003-v1.1-source.zip
       - name: Core tests
         run: |
           node --test tests/core.test.mjs
@@ -26,6 +26,7 @@ jobs:
       - name: Validate project
         run: |
           python3 tools/generate_project.py
+          python3 tools/check_assets.py
           plutil -lint ios/Jide.xcodeproj/project.pbxproj
           xcodebuild -version
           xcodebuild -list -project ios/Jide.xcodeproj
@@ -35,7 +36,11 @@ jobs:
           mkdir -p build/packages
           for scheme in Jide JidePersonal; do
             xcodebuild -project ios/Jide.xcodeproj -scheme "$scheme" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "build/$scheme" CODE_SIGNING_ALLOWED=NO build > "build/$scheme.log" 2>&1 || { tail -n 100 "build/$scheme.log"; exit 1; }
-            python3 tools/package_ios.py "build/$scheme/Build/Products/Release-iphoneos/$scheme.app" "build/packages/$scheme-resign.ipa"
+            APP="build/$scheme/Build/Products/Release-iphoneos/$scheme.app"
+            VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+            BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
+            PACKAGE=$(printf '%s-%03d-v%s.ipa' "$scheme" "$BUILD" "$VERSION")
+            python3 tools/package_ios.py "$APP" "build/packages/$PACKAGE"
           done
       - name: Save packages
         if: always()
