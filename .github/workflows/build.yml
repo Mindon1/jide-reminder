@@ -14,9 +14,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack uploaded source
-        if: hashFiles('source.zip') != ''
-        run: unzip -oq source.zip -x '.github/*'
+      - name: Verify and unpack source
+        run: |
+          echo 'a56510bfc333a921733cf71fd575cf31e11803877dd922ab45c6a58073738a36  jide-blue-20261207.zip' | shasum -a 256 -c -
+          unzip -oq jide-blue-20261207.zip
       - name: Core tests
         run: |
           node --test tests/core.test.mjs
@@ -34,31 +35,29 @@ jobs:
           mkdir -p build/packages
           for scheme in Jide JidePersonal; do
             xcodebuild -project ios/Jide.xcodeproj -scheme "$scheme" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "build/$scheme" CODE_SIGNING_ALLOWED=NO build > "build/$scheme.log" 2>&1 || { tail -n 100 "build/$scheme.log"; exit 1; }
-            mkdir -p "build/package-$scheme/Payload"
-            cp -R "build/$scheme/Build/Products/Release-iphoneos/$scheme.app" "build/package-$scheme/Payload/"
-            (cd "build/package-$scheme" && zip -qr "../packages/$scheme-unsigned.ipa" Payload)
+            python3 tools/package_ios.py "build/$scheme/Build/Products/Release-iphoneos/$scheme.app" "build/packages/$scheme-resign.ipa"
           done
-      - name: iPhone simulator UI test
-        run: |
-          set -euo pipefail
-          PHONE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for a in d["devices"].values() for v in a if "iPhone" in v["name"]))')
-          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
-          xcodebuild -project ios/Jide.xcodeproj -scheme Jide -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath build/simulator -resultBundlePath build/iPhone.xcresult CODE_SIGNING_ALLOWED=NO test > build/iPhone-test.log 2>&1 || { tail -n 100 build/iPhone-test.log; exit 1; }
-          xcrun simctl io "$PHONE" screenshot build/iPhone.png
-      - name: iPad simulator UI test
-        run: |
-          set -euo pipefail
-          TABLET=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for a in d["devices"].values() for v in a if "iPad" in v["name"]))')
-          xcodebuild -project ios/Jide.xcodeproj -scheme Jide -destination "platform=iOS Simulator,id=$TABLET" -derivedDataPath build/simulator -resultBundlePath build/iPad.xcresult CODE_SIGNING_ALLOWED=NO test > build/iPad-test.log 2>&1 || { tail -n 100 build/iPad-test.log; exit 1; }
-          xcrun simctl io "$TABLET" screenshot build/iPad.png
       - name: Save packages
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: packages
-          path: build/packages/*.ipa
+          path: build/packages/*
           if-no-files-found: ignore
           retention-days: 1
+      - name: iPhone simulator UI test
+        run: |
+          set -euo pipefail
+          PHONE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for a in d["devices"].values() for v in a if "iPhone" in v["name"]))')
+          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
+          xcodebuild -project ios/Jide.xcodeproj -scheme Jide -destination "platform=iOS Simulator,id=$PHONE" -parallel-testing-enabled NO -derivedDataPath build/simulator -resultBundlePath build/iPhone.xcresult CODE_SIGNING_ALLOWED=NO test 2>&1 | tee build/iPhone-test.log
+          xcrun xcresulttool export attachments --path build/iPhone.xcresult --output-path build/iphone-images
+      - name: iPad simulator UI test
+        run: |
+          set -euo pipefail
+          TABLET=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for a in d["devices"].values() for v in a if "iPad" in v["name"]))')
+          xcodebuild -project ios/Jide.xcodeproj -scheme Jide -destination "platform=iOS Simulator,id=$TABLET" -parallel-testing-enabled NO -derivedDataPath build/simulator -resultBundlePath build/iPad.xcresult CODE_SIGNING_ALLOWED=NO test 2>&1 | tee build/iPad-test.log
+          xcrun xcresulttool export attachments --path build/iPad.xcresult --output-path build/ipad-images
       - name: Save test evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -68,5 +67,7 @@ jobs:
             build/*.log
             build/*.png
             build/*.xcresult
+            build/iphone-images
+            build/ipad-images
           if-no-files-found: ignore
           retention-days: 1
